@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mini Minecraft PWA</title>
+<link rel="manifest" href="manifest.json">
+<style>
+body { margin:0; overflow:hidden; touch-action:none; font-family:sans-serif; }
+#menu {
+  position:absolute; top:0; left:0; width:100%; height:100%; 
+  background:#87ceeb; display:flex; flex-direction:column; justify-content:center; align-items:center;
+}
+#menu button {
+  font-size:24px; padding:15px 30px; margin:10px;
+  border:none; border-radius:10px; background:rgba(255,255,255,0.8); cursor:pointer;
+}
+#ui-left { position:absolute; bottom:10px; left:10px; display:grid; grid-template-columns:50px 50px 50px; grid-template-rows:50px 50px 50px; gap:5px; display:none;}
+#ui-left button { font-size:20px; padding:10px; border-radius:50%; background:rgba(200,200,200,0.7); border:none; }
+#ui-right { position:absolute; bottom:10px; right:10px; display:flex; flex-direction:column; gap:5px; display:none;}
+#ui-right button { font-size:18px; padding:8px; border-radius:8px; background:rgba(255,255,255,0.7); border:none; }
+#inventory { position:absolute; top:10px; left:50%; transform:translateX(-50%); display:flex; gap:5px; display:none;}
+#inventory button { width:40px; height:40px; font-size:18px; border-radius:8px; background:rgba(255,255,255,0.8); border:none; }
+</style>
+</head>
+<body>
+
+<div id="menu">
+  <h1>Mini Minecraft</h1>
+  <button id="newGame">Новая игра</button>
+</div>
+
+<div id="ui-left">
+  <div></div><button id="forward">⬆️</button><div></div>
+  <button id="left">⬅️</button><div></div><button id="right">➡️</button>
+  <div></div><button id="back">⬇️</button><div></div>
+</div>
+
+<div id="ui-right">
+  <button id="jump">⬆️</button>
+  <button id="add">🧱</button>
+  <button id="remove">🔨</button>
+</div>
+
+<div id="inventory">
+  <button data-block="wood">🟫</button>
+  <button data-block="stone">⬜</button>
+  <button data-block="dirt">🟩</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script>
+let gameStarted = false;
+document.getElementById('newGame').addEventListener('click', ()=>{
+  document.getElementById('menu').style.display='none';
+  document.getElementById('ui-left').style.display='grid';
+  document.getElementById('ui-right').style.display='flex';
+  document.getElementById('inventory').style.display='flex';
+  startGame();
+});
+
+function startGame(){
+  if(gameStarted) return;
+  gameStarted = true;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x87ceeb);
+  const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+  const renderer = new THREE.WebGLRenderer({antialias:true});
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  document.body.appendChild(renderer.domElement);
+
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+  scene.add(ambientLight);
+
+  const player = new THREE.Object3D();
+  player.position.y = 1;
+  scene.add(player);
+  camera.position.set(0,1.6,0);
+  player.add(camera);
+
+  const blocks = [];
+  const mapSize = 15;
+  for(let x=-mapSize;x<=mapSize;x++){
+    for(let z=-mapSize;z<=mapSize;z++){
+      const cube = new THREE.Mesh(
+        new THREE.BoxGeometry(1,1,1),
+        new THREE.MeshStandardMaterial({color:0x228B22, roughness:0.8}) // пол трава
+      );
+      cube.position.set(x,0.5,z);
+      scene.add(cube);
+      blocks.push(cube);
+    }
+  }
+
+  let move = {forward:false,back:false,left:false,right:false};
+  let velocityY=0,gravity=-20,speed=5,jumpPower=8;
+  ['forward','back','left','right'].forEach(id=>{
+    const btn = document.getElementById(id);
+    btn.addEventListener('touchstart',()=>move[id]=true);
+    btn.addEventListener('touchend',()=>move[id]=false);
+  });
+
+  let isTouch=false,lastX=0,lastY=0;
+  let yaw=0,pitch=0;
+  document.addEventListener('touchstart',e=>{
+    if(e.target.tagName!=='BUTTON'){ 
+      isTouch=true;
+      lastX=e.touches[0].clientX;
+      lastY=e.touches[0].clientY;
+    }
+  });
+  document.addEventListener('touchmove',e=>{
+    if(isTouch){
+      const dx = e.touches[0].clientX - lastX;
+      const dy = e.touches[0].clientY - lastY;
+      yaw -= dx*0.005;
+      pitch -= dy*0.005;
+      pitch = Math.max(Math.min(pitch, Math.PI/2), -Math.PI/2);
+      player.rotation.y = yaw;
+      camera.rotation.x = pitch;
+      lastX = e.touches[0].clientX;
+      lastY = e.touches[0].clientY;
+    }
+  });
+  document.addEventListener('touchend',()=>isTouch=false);
+
+  document.getElementById('jump').addEventListener('touchstart',()=>{ if(player.position.y<=1) velocityY=jumpPower; });
+
+  let selectedBlock='wood';
+  document.querySelectorAll('#inventory button').forEach(btn=>{
+    btn.addEventListener('click',()=>{ selectedBlock=btn.dataset.block; });
+  });
+
+  document.getElementById('add').addEventListener('touchstart',()=>{ addBlockInFront(selectedBlock); });
+  document.getElementById('remove').addEventListener('touchstart',()=>{ removeBlockInFront(); });
+
+  function getColor(type){
+    if(type==='wood') return 0x8B4513;
+    if(type==='stone') return 0xAAAAAA;
+    if(type==='dirt') return 0x654321;
+    return 0xFFFFFF;
+  }
+
+  function addBlockAt(x,y,z,type){
+    const color = getColor(type);
+    const mat = new THREE.MeshStandardMaterial({color, roughness:0.6});
+    const cube = new THREE.Mesh(new THREE.BoxGeometry(1,1,1), mat);
+    cube.position.set(x,y,z);
+    scene.add(cube);
+
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(cube.geometry),
+      new THREE.LineBasicMaterial({color:0x000000})
+    );
+    cube.add(edges);
+
+    blocks.push(cube);
+    return cube;
+  }
+
+  function addBlockInFront(type){
+    const dir = new THREE.Vector3(0,0,-1).applyEuler(player.rotation);
+    const target = new THREE.Vector3(
+      player.position.x + dir.x*2,
+      player.position.y,
+      player.position.z + dir.z*2
+    );
+    let maxY=0;
+    blocks.forEach(b=>{
+      if(Math.round(b.position.x)===Math.round(target.x) &&
+         Math.round(b.position.z)===Math.round(target.z)){
+        if(b.position.y+0.5>maxY) maxY=b.position.y+0.5;
+      }
+    });
+    addBlockAt(Math.round(target.x), maxY+0.5, Math.round(target.z), type);
+  }
+
+  function removeBlockInFront(){
+    const dir = new THREE.Vector3(0,0,-1).applyEuler(player.rotation);
+    const target = new THREE.Vector3(
+      player.position.x + dir.x*2,
+      player.position.y,
+      player.position.z + dir.z*2
+    );
+    let closest=null,minDist=Infinity;
+    blocks.forEach(b=>{
+      const d = b.position.distanceTo(target);
+      if(d<minDist && d<1){ minDist=d; closest=b; }
+    });
+    if(closest){ scene.remove(closest); blocks.splice(blocks.indexOf(closest),1); }
+  }
+
+  const clock = new THREE.Clock();
+  function animate(){
+    requestAnimationFrame(animate);
+    const delta = clock.getDelta();
+
+    const dir = new THREE.Vector3();
+    if(move.forward) dir.z -= 1;
+    if(move.back) dir.z += 1;
+    if(move.left) dir.x -= 1;
+    if(move.right) dir.x += 1;
+    dir.applyEuler(player.rotation).normalize();
+    player.position.x += dir.x*speed*delta;
+    player.position.z += dir.z*speed*delta;
+
+    velocityY += gravity*delta;
+    player.position.y += velocityY*delta;
+    if(player.position.y<1){ player.position.y=1; velocityY=0; }
+
+    renderer.render(scene,camera);
+  }
+  animate();
+}
+
+// Service Worker
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js');
+}
+</script>
+</body>
+</html>
